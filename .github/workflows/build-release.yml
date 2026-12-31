@@ -67,7 +67,7 @@ jobs:
       # ── 自动化功能自测：在真实 Windows 上逐项执行后端命令，结果见 SELFTEST 行 ──
       # 用 diskpart 挂一块 1GB 动态 VHD 到 V:（FAT32），给修复类命令一个真实可写的文件系统；
       # 系统盘保护 / 非法输入 / 环境自检 / 日志不依赖卷；U 盘硬件相关项由 U01/U03/U07 护栏断言覆盖。
-      - name: 挂载自测用虚拟磁盘（VHD → V: 与无分区表裸盘）
+      - name: 挂载自测用虚拟磁盘（1GB 卷 V 盘 + 无分区表裸盘）
         shell: powershell
         run: |
           $ErrorActionPreference = 'Stop'
