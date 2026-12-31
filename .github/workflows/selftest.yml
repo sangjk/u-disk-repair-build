@@ -1,0 +1,68 @@
+name: selftest
+
+# 公开构建仓库：只放 workflow，源码在私有仓库 lifesangkl-byte/u-disk-repair，
+# CI 内用令牌拉取（与 ssd-health-repair-build 同一套做法，绕开私有仓库 Actions 账单拦截）。
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  windows-selftest:
+    runs-on: windows-latest
+    steps:
+      - name: 拉取私有仓库源码
+        shell: bash
+        env:
+          PRIVATE_REPO_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
+        run: |
+          git clone --depth 1 "https://x-access-token:${PRIVATE_REPO_TOKEN}@github.com/lifesangkl-byte/u-disk-repair.git" .
+          rm -rf .git
+
+      - name: 安装 Rust 工具链
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Rust 构建缓存
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: 'src-tauri -> target'
+
+      - name: 挂载自测用虚拟磁盘（VHD → V:）
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $vhdx = Join-Path $env:RUNNER_TEMP 'udisk_selftest.vhdx'
+          if (Test-Path $vhdx) { Remove-Item $vhdx -Force }
+          $script = @"
+          create vdisk file="$vhdx" maximum=1024 type=expandable
+          select vdisk file="$vhdx"
+          attach vdisk
+          create partition primary
+          format fs=fat32 quick label=UDISKTEST
+          assign letter=V
+          exit
+          "@
+          $sf = Join-Path $env:RUNNER_TEMP 'mkvhd.txt'
+          [System.IO.File]::WriteAllText($sf, $script, [System.Text.Encoding]::ASCII)
+          $out = & diskpart /s $sf 2>&1 | Out-String
+          Write-Host $out
+          if (-not (Test-Path 'V:\')) { throw "VHD attach failed: V: not mounted" }
+          "UDISK_TEST_LETTER=V:" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "UDISK_REQUIRE_VOLUME=1" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          Write-Host "VHD mounted at V:"
+
+      - name: 运行全部功能自测（cargo test，逐项 PASS/FAIL）
+        shell: powershell
+        env:
+          CARGO_PROFILE_DEV_DEBUG: '0'
+        run: |
+          if (-not (Test-Path dist)) {
+            New-Item -ItemType Directory -Force -Path dist | Out-Null
+            [System.IO.File]::WriteAllText((Join-Path (Get-Location) 'dist/index.html'), '<!doctype html><meta charset="utf-8"><title>selftest</title>', [System.Text.Encoding]::UTF8)
+          }
+          Set-Location src-tauri
+          $log = Join-Path $env:RUNNER_TEMP 'selftest.log'
+          cmd /c "cargo test --lib -- --test-threads=1 --nocapture > `"$log`" 2>&1"
+          $code = $LASTEXITCODE
+          Get-Content $log -Encoding UTF8 | ForEach-Object { Write-Host $_ }
+          if ($code -ne 0) { throw "selftest failed (exit $code) - see SELFTEST FAIL lines above" }
