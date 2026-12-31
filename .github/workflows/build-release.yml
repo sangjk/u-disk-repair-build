@@ -67,12 +67,14 @@ jobs:
       # ── 自动化功能自测：在真实 Windows 上逐项执行后端命令，结果见 SELFTEST 行 ──
       # 用 diskpart 挂一块 1GB 动态 VHD 到 V:（FAT32），给修复类命令一个真实可写的文件系统；
       # 系统盘保护 / 非法输入 / 环境自检 / 日志不依赖卷；U 盘硬件相关项由 U01/U03/U07 护栏断言覆盖。
-      - name: 挂载自测用虚拟磁盘（VHD → V:）
+      - name: 挂载自测用虚拟磁盘（VHD → V: 与无分区表裸盘）
         shell: powershell
         run: |
           $ErrorActionPreference = 'Stop'
           $vhdx = Join-Path $env:RUNNER_TEMP 'udisk_selftest.vhdx'
+          $raw = Join-Path $env:RUNNER_TEMP 'udisk_raw.vhdx'
           if (Test-Path $vhdx) { Remove-Item $vhdx -Force }
+          if (Test-Path $raw) { Remove-Item $raw -Force }
           $script = @"
           create vdisk file="$vhdx" maximum=1024 type=expandable
           select vdisk file="$vhdx"
@@ -80,6 +82,9 @@ jobs:
           create partition primary
           format fs=fat32 quick label=UDISKTEST
           assign letter=V
+          create vdisk file="$raw" maximum=256 type=expandable
+          select vdisk file="$raw"
+          attach vdisk
           exit
           "@
           $sf = Join-Path $env:RUNNER_TEMP 'mkvhd.txt'
@@ -89,7 +94,15 @@ jobs:
           if (-not (Test-Path 'V:\')) { throw "VHD attach failed: V: not mounted" }
           "UDISK_TEST_LETTER=V:" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           "UDISK_REQUIRE_VOLUME=1" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-          Write-Host "VHD mounted at V:"
+          # 第二块 256MB VHD 不建分区/不格式化（无 MBR 分区表），供 U25/U26 实测 0 字节专项修复：
+          # 裸盘诊断 → 恢复分区/盘符 → 重建文件系统 → 55AA 签名丢失无损补回
+          Start-Sleep -Seconds 5
+          $rawDisk = Get-WmiObject Win32_DiskDrive | Where-Object { $_.Size -gt 64MB -and $_.Size -lt 512MB } | Select-Object -First 1
+          if (-not $rawDisk) { throw "raw VHD disk (256MB, no partition table) not found in Win32_DiskDrive" }
+          $rawIdx = [int]$rawDisk.Index
+          Write-Host "raw VHD disk index = $rawIdx ($($rawDisk.Model), $($rawDisk.Size) bytes, partitions=$($rawDisk.Partitions))"
+          "UDISK_TEST_RAW_DISK=$rawIdx" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          Write-Host "VHDs ready: V: (1GB FAT32) + raw disk #$rawIdx (256MB, no partition table)"
 
       # cargo test 编译 lib 时需要 frontendDist(../dist) 存在：先放占位 index.html，
       # 后续 npx tauri build 的 beforeBuildCommand(vite build) 会重新生成真实 dist。
