@@ -27,7 +27,7 @@ jobs:
         with:
           workspaces: 'src-tauri -> target'
 
-      - name: 挂载自测用虚拟磁盘（VHD → V: 与无分区表裸盘）
+      - name: 挂载自测用虚拟磁盘（1GB 卷 V 盘 + 无分区表裸盘）
         shell: powershell
         run: |
           $ErrorActionPreference = 'Stop'
