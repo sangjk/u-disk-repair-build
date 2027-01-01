@@ -152,6 +152,12 @@ jobs:
         run: |
           $exe = $env:REL_EXE
           if (-not (Test-Path $exe)) { throw "exe not found: $exe" }
+          # 提权清单闸门：exe 必须内嵌 requireAdministrator（否则普通权限启动 diskpart 报 os error 740）
+          $manifestText = [System.Text.Encoding]::ASCII.GetString([System.IO.File]::ReadAllBytes($exe))
+          if ($manifestText -notmatch 'requireAdministrator') {
+            throw "release exe manifest missing requireAdministrator - elevation (UAC) not requested, diskpart would fail with os error 740"
+          }
+          Write-Host "manifest gate: requireAdministrator present in release exe"
           $proc = Start-Process -FilePath $exe -PassThru
           Start-Sleep -Seconds 10
           if ($proc.HasExited) {
